@@ -19,3 +19,7 @@ jobs:
       - run: node tests/e2e.mjs
       # teclado do celular: barra de digitar sempre visível quando chegam mensagens
       - run: node tests/teclado.mjs
+      # protocolo e modulação locais, seguidos de chamada sem WebRTC em desktop/mobile simulados
+      - run: node tests/voice.stress.mjs
+      - run: node tests/voice.capture.mjs
+      - run: node tests/voice.e2e.mjs

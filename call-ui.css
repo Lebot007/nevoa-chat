@@ -1,0 +1,96 @@
+/* Névoa: the call controls stay in the chat flow, never above the composer. */
+#call-bar{
+  --call-danger:#b51f3d;
+  --call-live:#35e0e6;
+  flex:0 0 auto;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  min-width:0;
+  gap:8px 16px;
+  padding:8px 16px;
+  color:var(--text);
+  background:var(--surface);
+  background:color-mix(in srgb,var(--surface) 92%,var(--accent,var(--violet)));
+  border-block:1px solid var(--line);
+}
+#call-bar[hidden],#call-bar [hidden],#call-trigger[hidden],#call-join[hidden]{display:none!important}
+#call-bar .call-summary{display:flex;align-items:center;gap:10px;flex:1 1 10rem;min-width:0}
+#call-bar .call-copy{display:grid;gap:1px;min-width:0}
+#call-bar .call-indicator{
+  display:grid;place-items:center;flex:none;
+  inline-size:36px;block-size:36px;border-radius:11px;
+  color:var(--text);background:var(--overlay);
+  border:1px solid var(--line);
+}
+#call-bar .call-indicator:not(:has(svg))::before{
+  content:"";inline-size:8px;block-size:8px;border-radius:50%;background:currentColor;
+}
+#call-bar:is([data-call-state="active"],[data-call-state="connected"],[data-call-state="joined"]) .call-indicator{
+  color:var(--call-live);
+}
+#call-bar .call-title,#call-title{
+  min-width:0;font:700 .97rem/1.22 var(--font-d,system-ui);overflow-wrap:anywhere;
+}
+#call-bar .call-meta,#call-status{
+  min-width:0;color:var(--muted);font-size:.78rem;line-height:1.35;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;
+}
+#call-bar .call-actions{
+  display:flex;flex:0 1 auto;min-width:0;max-width:100%;
+  align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;
+}
+#call-bar .call-action,#call-bar :is(#call-join,#call-mute,#call-end,#call-hangup),#call-trigger,#call-join{
+  min-inline-size:44px;min-block-size:44px;
+}
+#call-bar .call-action,#call-bar :is(#call-join,#call-mute,#call-end,#call-hangup){
+  appearance:none;font:600 .83rem/1.15 var(--font-ui,system-ui);
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  padding:6px 10px;border:1px solid var(--line);border-radius:10px;
+  background:var(--bg1);color:var(--text);cursor:pointer;
+}
+#call-bar svg,#call-trigger svg,#call-join svg{inline-size:18px;block-size:18px;flex:none}
+#call-bar :is(.call-action--accept,#call-join),#call-join:not(.icon-btn){
+  background:#086b58;color:#fff;border-color:#086b58;
+}
+#call-bar :is(.call-action--hangup,#call-end,#call-hangup){
+  background:var(--call-danger);color:#fff;border-color:var(--call-danger);
+}
+#call-bar :is(.call-action--mic,#call-mute)[aria-pressed="true"]{
+  background:var(--overlay);border-color:var(--red);color:var(--text);
+}
+#call-bar .call-pitch{
+  display:inline-flex;align-items:center;gap:6px;min-width:0;color:var(--muted);font-size:.75rem;
+}
+#call-bar :is(select.call-pitch,.call-pitch select,#call-pitch){
+  max-inline-size:100%;min-block-size:44px;border:1px solid var(--line);border-radius:10px;
+  color:var(--text);background:var(--bg1);padding:4px 7px;font:600 .82rem/1.2 var(--font-ui,system-ui);
+}
+#call-bar select option{color:var(--text);background:var(--bg1)}
+#call-trigger{color:var(--accent,var(--violet));flex:none}
+#call-bar :is(button,select):disabled,#call-trigger:disabled,#call-join:disabled{opacity:.55;cursor:not-allowed}
+#call-bar :is(button,select):focus-visible,#call-trigger:focus-visible,#call-join:focus-visible{
+  outline:2px solid currentColor;outline-offset:2px;
+}
+@media (hover:hover){
+  #call-bar button:not(:disabled):hover,#call-trigger:not(:disabled):hover,#call-join:not(:disabled):hover{filter:brightness(1.15)}
+}
+@media (max-width:620px){
+  #call-bar{padding-inline:10px;gap:5px 8px}
+  #call-bar .call-summary{flex-basis:100%}
+  #call-bar .call-actions{justify-content:flex-start}
+  #call-bar .call-indicator{inline-size:30px;block-size:30px;border-radius:8px}
+  .chat-main .composer .input-wrap{flex:1 1 0;min-width:0}
+}
+@media (max-width:380px){
+  #call-trigger,#call-join{padding-inline:4px}
+  .chat-main .chat-head{gap:4px;padding-inline:7px}
+}
+@media (max-height:490px) and (max-width:760px){
+  #call-bar{padding-block:4px}
+  #call-bar .call-summary{flex-basis:8rem}
+  #call-bar .call-indicator{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  #call-bar,#call-bar *,#call-trigger,#call-join{animation:none!important;transition:none!important}
+}
