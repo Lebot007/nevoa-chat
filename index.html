@@ -12,8 +12,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=2026.11.16-1">
-<script src="app.js?v=2026.11.16-1" defer></script>
+<link rel="stylesheet" href="styles.css?v=2026.12.17-voice-1">
+<link rel="stylesheet" href="call-ui.css?v=2026.12.17-voice-1">
+<script type="module" src="app.js?v=2026.12.17-voice-1"></script>
 </head>
 <body data-view="landing">
 <noscript><div class="noscript">A Névoa precisa de JavaScript para criar a conexão criptografada entre os navegadores.</div></noscript>
@@ -183,6 +184,7 @@
       <div class="ch-info"><span id="peer-name-h" class="ch-name">Aguardando…</span><span id="peer-status-h" class="ch-status">conectando…</span></div>
       <span id="latency" class="latency" hidden></span>
       <span id="quality-badge" class="quality-badge" data-q="good" hidden><span class="qb-dot"></span><span id="quality-text">boa</span></span>
+      <button id="call-trigger" class="icon-btn call-trigger" type="button" title="Chamada de voz" aria-label="Chamada de voz" aria-controls="call-bar" aria-expanded="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H4a1 1 0 0 0-1 1v2a15 15 0 0 0 15 15h2a1 1 0 0 0 1-1v-3l-5-2-2 2a12 12 0 0 1-7-7l2-2-2-5Z"/></svg></button>
       <button id="btn-search" class="icon-btn" aria-label="Buscar na conversa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
       <button id="btn-sound-chat" class="icon-btn" aria-label="Ativar ou desativar sons"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
       <button id="btn-diag" class="icon-btn" aria-label="Diagnóstico da conexão"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg></button>
@@ -192,6 +194,15 @@
       <div class="conn-help-copy"><strong id="conn-help-title">Conectando automaticamente…</strong><p id="conn-help-text">Abrindo o canal cifrado da sala. Mantenha esta aba aberta.</p></div>
       <button id="btn-retry-now" class="btn btn-ghost btn-sm">Tentar agora</button>
     </div>
+    <section id="call-bar" class="call-bar" aria-label="Chamada de voz" hidden>
+      <div class="call-summary"><span class="call-indicator" aria-hidden="true"></span><div class="call-copy"><strong id="call-title" class="call-title">Chamada de voz</strong><span id="call-status" class="call-meta" role="status" aria-live="polite"></span></div></div>
+      <div class="call-actions">
+        <button id="call-join" class="call-action call-action--accept" type="button" hidden>Participar</button>
+        <label class="call-pitch" hidden><span>Tom da sua voz</span><select id="call-pitch" aria-label="Tom da sua voz"><option value="normal">Natural</option><option value="grave">Mais grave</option><option value="aguda">Mais aguda</option></select></label>
+        <button id="call-mute" class="call-action call-action--mic" type="button" aria-pressed="false" hidden>Silenciar</button>
+        <button id="call-end" class="call-action call-action--hangup" type="button" hidden>Sair da chamada</button>
+      </div>
+    </section>
     <div id="search-bar" class="search-bar" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="search-input" type="search" placeholder="Buscar nesta conversa…" aria-label="Buscar mensagens">

@@ -1,3 +1,4 @@
+import { createVoice } from './voice-call.mjs';
 /* Névoa — chat anônimo P2P efêmero. MIT © 2026 Lebot007 */
 (() => {
 'use strict';
@@ -15,10 +16,11 @@ const QR_URLS = [
   'https://unpkg.com/qrcode-generator@1.4.4/qrcode.js'
 ];
 // versão do site: a mesma vai no ?v= do index.html (o navegador baixa de novo quando muda)
-const APP_VERSION = '2026.11.16-1';
+const APP_VERSION = '2026.12.17-voice-1';
+let voice;
 const MAX_MEMBERS = 10;               // contando o anfitrião
 const ADMIT_WAIT = 3500;              // ao entrar, espera as apresentações antes de contar a sala
-const WIRE_V = 2;                     // versão do quadro no fio
+const WIRE_V = 2, VOICE_WIRE_V = 3;                     // versão do quadro no fio
 const ANIMALS = ['Corvo','Raposa','Lince','Garça','Orca','Falcão','Jaguar','Coruja','Lobo','Axolote','Pantera','Grou'];
 const ADJS = ['Âmbar','Cobalto','Carmim','Violeta','Grafite','Turquesa','Escarlate','Índigo','Dourado','Prateado','Obsidiana','Ciano'];
 const AV = [['#7C5CFF','#B44DFF'],['#35E0E6','#2E7CFF'],['#FF4D9E','#FF8A5C'],['#3DDC97','#35E0E6'],
@@ -67,7 +69,7 @@ function loadLib(urls){
     const tryAt = i => {
       if (i >= urls.length) return rej(new Error('lib'));
       const s = document.createElement('script');
-      s.src = urls[i]; s.onload = res; s.onerror = () => tryAt(i + 1);
+      s.src = urls[i]; s.integrity = 'sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k'; s.crossOrigin = 'anonymous'; s.onload = res; s.onerror = () => tryAt(i + 1);
       document.head.appendChild(s);
     };
     tryAt(0);
@@ -264,6 +266,7 @@ function refreshStatus(){
   latency.hidden = !on;
   updateSendBtn();
   refreshConnHelp();
+  voice?.update();
 }
 function setStatus(k){ S.netState = k; refreshStatus(); }
 function bestRtt(){
@@ -278,21 +281,41 @@ function renderLatency(){
 }
 
 /* ───────── criptografia ───────── */
-const importKey = bytes => crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM' }, false, ['encrypt','decrypt']);
+async function importKey(bytes) {
+  const chat = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  try {
+    const root = await crypto.subtle.importKey('raw', bytes, 'HKDF', false, ['deriveKey']);
+    S.voiceKey = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: te.encode(S.roomId),
+      info: te.encode('nevoa/voice/v1') }, root, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  } catch { S.voiceKey = null; }
+  return chat;
+}
 // quadro no fio: [versão][remetente 8][iv 12][cifra]. Versão e remetente entram como AAD:
 // ninguém consegue trocar o remetente de um quadro sem a chave.
 async function makeFrame(kind, body){
   const iv = rand(12), head = new Uint8Array(9);
-  head[0] = WIRE_V; head.set(S.myIdBytes, 1);
+  head[0] = kind === 3 ? VOICE_WIRE_V : WIRE_V; head.set(S.myIdBytes, 1);
   const plain = new Uint8Array(1 + body.length); plain[0] = kind; plain.set(body, 1);
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: head }, S.cryptoKey, plain));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: head }, kind === 3 ? S.voiceKey : S.cryptoKey, plain));
   const f = new Uint8Array(21 + ct.length); f.set(head, 0); f.set(iv, 9); f.set(ct, 21);
   return f;
 }
 async function sendJSON(o, opts){
   if (!S.cryptoKey || S.ended || !S.myIdBytes || !R.on) return false;
-  try { const f = await makeFrame(1, te.encode(JSON.stringify(o))); return netSend(f, opts); }
+  const generation = R.gen, key = S.cryptoKey;
+  try {
+    const f = await makeFrame(1, te.encode(JSON.stringify(o)));
+    return !S.ended && R.gen === generation && S.cryptoKey === key && netSend(f, opts);
+  }
   catch { return false; }
+}
+async function sendVoice(payload, current) {
+  if (!S.voiceKey || S.ended || !R.on || !S.connected || payload.length !== 492) return false;
+  const key = S.voiceKey, generation = R.gen;
+  try {
+    const frame = await makeFrame(3, payload);
+    return !S.ended && R.gen === generation && key === S.voiceKey && current() && netSend(frame, { voice: true });
+  } catch { return false; }
 }
 function keyFail(){
   S.keyFails++;
@@ -384,7 +407,8 @@ const QS = new URLSearchParams(location.search);
 const RELAYS = IS_DEV && QS.get('relays') ? QS.get('relays').split(',').filter(Boolean).map(u => ({ url: u })) : RELAYS_DEFAULT;
 const P2P_OK = !(IS_DEV && QS.get('nop2p') === '1') && typeof RTCPeerConnection === 'function';
 // P2P revela o IP aos outros participantes (como qualquer WebRTC): a pessoa pode desligar
-const p2pOn = () => P2P_OK && S.p2pPref;
+let p2pUnavailable = false;
+const p2pOn = () => P2P_OK && !p2pUnavailable && S.p2pPref;
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const R = { on: false, gen: 0, links: [], topic: '', hb: 0, prune: 0, lastAnnounce: 0 };
 
@@ -470,7 +494,7 @@ function relayLink(cfg, idx, gen){
     ws.onerror = () => {};
     ws.onclose = () => { if (L.ws === ws) reset(); };
   }
-  L.pub = payload => { try { if (L.ready && L.ws && L.ws.readyState === 1) { L.ws.send(mqttPacket(0x30, mqttStr(R.topic), payload)); return true; } } catch {} return false; };
+  L.pub = payload => { try { if (L.ready && L.ws && L.ws.readyState === 1 && (payload[0] !== VOICE_WIRE_V || L.ws.bufferedAmount < 32 * 1024)) { L.ws.send(mqttPacket(0x30, mqttStr(R.topic), payload)); return true; } } catch {} return false; };
   L.kick = () => { if (!L.ws) { L.fails = 0; open(); } };
   // ao voltar para a aba / rede voltar: conexão parada há muito tempo provavelmente morreu
   L.check = () => { if (L.ws && Date.now() - L.lastRx > 12000) reset(); else L.kick(); };
@@ -503,9 +527,9 @@ function coverLinks(members){
 const relayOnly = () => admittedMembers().filter(m => !isDirect(m.id));
 function netSend(f, opts = {}){
   let n = 0;
-  directPeers().forEach(p => { try { if (p.dc.bufferedAmount < 8 * 1048576) { p.dc.send(f); n++; } } catch {} });
+  directPeers().forEach(p => { try { if (p.dc.bufferedAmount < (opts.voice ? 16 * 1024 : 8 * 1048576)) { p.dc.send(f); n++; } } catch {} });
   let ls;
-  if (opts.cover) { const need = relayOnly(); ls = need.length ? coverLinks(need) : []; }
+  if (opts.cover || opts.voice) { const need = relayOnly(); ls = need.length ? coverLinks(need) : []; }
   else ls = readyLinks();
   let r = 0; ls.forEach(l => { if (l.pub(f)) r++; });
   if (n + r) {
@@ -526,9 +550,9 @@ function relayForward(f, from, k){
   const targets = [...S.members.values()].filter(m => m.id !== from && m.ln);
   if (!targets.length) return;
   const order = [...admittedMembers().map(x => x.id), S.myId].filter(id => id !== from).sort();
-  const rank = Math.max(0, order.indexOf(S.myId));
+  const rank = Math.max(0, order.indexOf(S.myId)), generation = R.gen;
   setTimeout(() => {
-    if (!R.on || S.ended || !S.admitted) return;
+    if (!R.on || R.gen !== generation || S.ended || !S.admitted) return;
     const seenMask = S.seen.get(k) || 0;
     const out = new Set(), dc = new Set();
     for (const m of targets) {
@@ -539,35 +563,47 @@ function relayForward(f, from, k){
     }
     out.forEach(l => { if (l.pub(f)) S.seen.set(k, (S.seen.get(k) || 0) | (1 << l.idx)); });
     dc.forEach(id => { const p = S.peers.get(id); try { if (p && p.dc && p.dc.readyState === 'open') p.dc.send(f); } catch {} });
-  }, 300 + rank * 150 + Math.random() * 60);
+  }, f[0] === VOICE_WIRE_V ? 30 + rank * 20 : 300 + rank * 150 + Math.random() * 60);
 }
 function trimMap(m, max){ if (m.size <= max) return; const it = m.keys(); while (m.size > max * .8) m.delete(it.next().value); }
 
 /* recebimento em fila: decifrar é assíncrono, a fila mantém a ordem de chegada */
 let wireQ = Promise.resolve();
-function wireRecv(d, viaDC, linkIdx){ wireQ = wireQ.then(() => onWire(d, viaDC, linkIdx)).catch(() => {}); }
+function wireRecv(d, viaDC, linkIdx){
+  const generation = R.gen;
+  wireQ = wireQ.then(() => { if (R.gen === generation) return onWire(d, viaDC, linkIdx); }).catch(() => {});
+}
 async function onWire(f, viaDC, linkIdx){
-  if (S.ended || !S.cryptoKey || !S.myId || f.length < 22 || f[0] !== WIRE_V) return;
+  const isVoice = f[0] === VOICE_WIRE_V;
+  if (S.ended || !S.cryptoKey || !S.myId || f.length < 38 || (!isVoice && f[0] !== WIRE_V) ||
+      (isVoice && (!S.voiceKey || f.length !== 530))) return;
+  const generation = R.gen, key = isVoice ? S.voiceKey : S.cryptoKey;
   const from = hex(f.subarray(1, 9)), k = hex(f.subarray(9, 21));
   const bit = linkIdx >= 0 ? 1 << linkIdx : 0;
   if (S.seen.has(k)) {                                    // mesma mensagem por outro broker: só anota por onde chegou
     if (bit) S.seen.set(k, S.seen.get(k) | bit);
     return;
   }
-  S.seen.set(k, bit); trimMap(S.seen, 6000);
   if (from === S.myId) {
     if (S.mySent.has(k)) {                               // eco do que eu mesmo mandei: mede a latência
+      S.seen.set(k, bit); trimMap(S.seen, 6000);
       const t0 = S.sentAt.get(k);
       if (t0) { S.sentAt.delete(k); S.rtt = Math.max(1, Date.now() - t0); renderLatency(); renderQuality(); }
       return;
     }
-    newIdentity();                                       // outra aba (duplicada) usa o meu id: troco o meu
-    return;
   }
   let pt;
-  try { pt = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: f.slice(9, 21), additionalData: f.slice(0, 9) }, S.cryptoKey, f.slice(21))); }
-  catch { keyFail(); return; }
-  if (S.ended || pt.length < 1) return;
+  try { pt = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: f.slice(9, 21), additionalData: f.slice(0, 9) }, key, f.slice(21))); }
+  catch { if (!isVoice && generation === R.gen) keyFail(); return; }
+  if (S.ended || generation !== R.gen || key !== (isVoice ? S.voiceKey : S.cryptoKey) || pt.length < 1) return;
+  S.seen.set(k, bit); trimMap(S.seen, 6000);
+  if (from === S.myId) { if (!isVoice) newIdentity(); return; }
+  if (isVoice) {
+    if (pt[0] !== 3 || !S.members.get(from)?.adm) return;
+    relayForward(f, from, k);
+    voice?.receivePacket(pt.subarray(1), from);
+    return;
+  }
   relayForward(f, from, k);                              // só quadros autênticos são repassados
   if (pt[0] === 1) {
     let o; try { o = JSON.parse(td.decode(pt.subarray(1))); } catch { return; }
@@ -592,12 +628,20 @@ function p2pSync(){
   const now = Date.now();
   admittedMembers().forEach(m => {
     // quem tem o id menor inicia: evita os dois lados oferecerem ao mesmo tempo
-    if (S.peers.has(m.id) || S.myId > m.id || (S.p2pRetry.get(m.id) || 0) > now) return;
+    if (!p2pOn() || S.peers.has(m.id) || S.myId > m.id || (S.p2pRetry.get(m.id) || 0) > now) return;
     p2pOpen(m.id);
   });
 }
 function p2pNew(id, initiator){
-  const pc = new RTCPeerConnection({ iceServers: ICE });
+  let pc;
+  try { pc = new RTCPeerConnection({ iceServers: ICE }); }
+  catch {
+    // A API pode existir mas estar bloqueada pelo navegador ou por uma extensão.
+    p2pUnavailable = true;
+    p2pCloseAll();
+    refreshStatus();
+    return null;
+  }
   const p = { id, pc, dc: null, rtt: 0, initiator, cands: S.rtcStash.get(id) || [], hasRemote: false, timer: 0, giveUp: 0 };
   S.rtcStash.delete(id);
   S.peers.set(id, p);
@@ -641,6 +685,7 @@ function p2pBind(p, dc){
 function p2pPing(p){ try { if (p.dc && p.dc.readyState === 'open') p.dc.send('p' + Date.now()); } catch {} }
 async function p2pOpen(id){
   const p = p2pNew(id, true);
+  if (!p) return;
   try {
     p2pBind(p, p.pc.createDataChannel('nevoa', { ordered: true }));
     const o = await p.pc.createOffer(); await p.pc.setLocalDescription(o);
@@ -656,6 +701,7 @@ async function onRtc(o, from){
     if (o.k === 'offer' && from < S.myId) {             // só aceita oferta de quem deve iniciar
       if (p) p2pDrop(from, false);                       // oferta nova substitui a conexão velha
       p = p2pNew(from, false);
+      if (!p) return;
       await p.pc.setRemoteDescription({ type: 'offer', sdp: String(o.sdp || '') });
       p.hasRemote = true; await p2pFlush(p);
       const a = await p.pc.createAnswer(); await p.pc.setLocalDescription(a);
@@ -787,6 +833,7 @@ function removeMember(id, announced){
   if (!m) return;
   clearTimeout(m.typingTimer);
   S.members.delete(id);
+  voice?.forget(id);
   p2pDrop(id, false); S.p2pFails.delete(id); S.p2pRetry.delete(id);
   if (m.isAdmin || S.adminKey) adminChanged();
   if (m.shown) { S.gone.set(id, Date.now()); trimMap(S.gone, 200); }
@@ -841,6 +888,7 @@ function handle(o, from){
     announce(false);
   }
   switch (o.t) {
+    case 'call-state': voice?.receiveState(o, from); break;
     case 'hello': {
       // quem saiu há menos de 1 min e voltou (F5, rede caiu) não gera outro "entrou"
       // "olá" atrasado de uma página que já disse "saí" (chegou por outro broker/P2P depois do "saí"): ignora
@@ -894,8 +942,14 @@ function handle(o, from){
       if (o.to === S.myId && mb && mb.adm && !S.ended) sendJSON({ t: 'leave' }).finally(() => wipe('full'));
       break;   // final = clicou em Sair (aviso na hora); sem final pode ser só F5
     case 'msg': {
-      const id = String(o.id || '').slice(0, 32);
-      if (!id || S.msgIndex.has(id)) break;
+      const id = typeof o.id === 'string' && /^[a-f0-9]{16}$/.test(o.id) ? o.id : '';
+      if (!id) break;
+      const existing = S.msgIndex.get(id);
+      if (existing) {
+        if (existing.kind === 'text' && existing.dir === 'in' && existing.from === from)
+          sendJSON({ t: 'ack', id, to: from });
+        break;
+      }
       const text = typeof o.text === 'string' ? o.text.slice(0, MAX_TEXT) : '';
       if (!text.trim()) break;
       const m = { id, kind: 'text', dir: 'in', from, fromName: memberName(from), fromColor: mb ? mb.color : 0,
@@ -903,13 +957,15 @@ function handle(o, from){
       if (o.replyTo) m.replyTo = String(o.replyTo).slice(0, 32);
       if (mb) { clearTimeout(mb.typingTimer); mb.typing = false; refreshStatus(); }
       pushMessage(m);
-      sendJSON({ t: 'ack', id: m.id });
+      sendJSON({ t: 'ack', id: m.id, to: from });
       maybeRead(m); sound('recv'); bumpUnread();
       break;
     }
     case 'ack': {
       const m = S.msgIndex.get(String(o.id));
-      if (m && m.dir === 'out' && m.status === 'sent') { m.status = 'delivered'; updateMsg(m); saveSoon(); }
+      if (o.to && o.to !== S.myId) break;
+      if (!m || m.kind !== 'text' || m.dir !== 'out') break;
+      confirmTextReceipt(m, from);
       break;
     }
     case 'read': {
@@ -917,11 +973,13 @@ function handle(o, from){
       (Array.isArray(o.ids) ? o.ids.slice(0, 500) : []).forEach(id => {
         const m = S.msgIndex.get(String(id));
         if (!m || m.dir !== 'out' || m.status === 'read') return;
+        if (m.kind === 'text') confirmTextReceipt(m, from);
         m.readBy = m.readBy || [];
         if (!m.readBy.includes(from)) m.readBy.push(from);
         // "lida" (azul) quando todos que estão na conversa leram
         const others = admittedMembers().map(x => x.id);
-        const st = others.length && others.every(x => m.readBy.includes(x)) ? 'read' : 'delivered';
+        const st = others.length && others.every(x => m.readBy.includes(x)) ? 'read'
+          : (m.kind === 'text' && textOutbox.has(m.id) ? m.status : 'delivered');
         if (m.status !== st) { m.status = st; updateMsg(m); ch = true; }
       });
       if (ch) saveSoon();
@@ -1361,7 +1419,7 @@ function armTransferTimeout(tid){
 function onFileMeta(o, from){
   const size = Number(o.size), total = Number(o.total);
   const tid = String(o.tid || '');
-  const id = String(o.id || '').slice(0, 32);
+  const id = typeof o.id === 'string' && /^[a-f0-9]{16}$/.test(o.id) ? o.id : '';
   if (!id || !(size > 0 && size <= MAX_FILE) || total !== Math.ceil(size / CHUNK) || !/^[0-9a-f]{32}$/.test(tid) || S.transfersIn.has(tid)) return;
   const old = S.msgIndex.get(id);
   if (old && !(old.from === from && ['failed', 'canceled'].includes(old.status))) return;   // reenvio do autor reaproveita o card
@@ -1488,6 +1546,63 @@ function typingPing(){
   clearTimeout(S.typingStop);
   S.typingStop = setTimeout(() => { S.lastTyping = 0; sendJSON({ t: 'typing', on: false }); }, 2600);
 }
+// Only text is retried; no persistent send queue and no replay into another session.
+const textOutbox = new Map();
+const textSession = () => [S.roomId, S.myId, S.cryptoKey];
+function sameTextSession([room, id, key]) {
+  return !S.ended && S.roomId === room && S.myId === id && S.cryptoKey === key;
+}
+function stopTextRetry(id) {
+  const entry = textOutbox.get(id);
+  if (entry) clearTimeout(entry.timer);
+  textOutbox.delete(id);
+}
+function confirmTextReceipt(m, from) {
+  const entry = textOutbox.get(m.id);
+  if (entry && (!sameTextSession(entry.session) ||
+      (entry.required.size && !entry.required.has(from)))) return;
+  if (entry) {
+    entry.required.delete(from);
+    if (entry.required.size) return;
+    stopTextRetry(m.id);
+  }
+  if (['sending', 'sent', 'failed'].includes(m.status)) {
+    m.status = 'delivered'; updateMsg(m); saveSoon();
+  }
+}
+function queueTextRetry(m, payload) {
+  const entry = { session: textSession(), required: new Set(admittedMembers().map(x => x.id)),
+    deadline: Date.now() + 25000, timer: 0, attempts: 0 };
+  textOutbox.set(m.id, entry);
+  const step = async () => {
+    if (textOutbox.get(m.id) !== entry) return;
+    if (!sameTextSession(entry.session) || S.msgIndex.get(m.id) !== m) {
+      stopTextRetry(m.id); return;
+    }
+    if (Date.now() >= entry.deadline) {
+      stopTextRetry(m.id);
+      if (m.status === 'sending' || m.status === 'sent') {
+        m.status = 'failed'; updateMsg(m); saveSoon();
+        toast('warn', 'Entrega não confirmada. O texto continua na conversa.');
+      }
+      return;
+    }
+    if (S.connected && R.on && entry.attempts < 5) {
+      entry.attempts++;
+      try {
+        // Fresh IV per attempt, same logical ID so duplicate receivers resend ACK only.
+        const frame = await makeFrame(1, te.encode(JSON.stringify(payload)));
+        if (sameTextSession(entry.session) && textOutbox.get(m.id) === entry &&
+            S.msgIndex.get(m.id) === m && netSend(frame) && m.status === 'sending') {
+          m.status = 'sent'; updateMsg(m); saveSoon();
+        }
+      } catch {}
+    }
+    if (textOutbox.get(m.id) === entry)
+      entry.timer = setTimeout(step, S.connected ? Math.min(6500, 1200 * 2 ** Math.max(0, entry.attempts - 1)) : 700);
+  };
+  void step();
+}
 async function sendText(){
   const text = input.value.replace(/\s+$/, '');
   if (!text.trim()) return;
@@ -1496,19 +1611,22 @@ async function sendText(){
     const m = S.msgIndex.get(S.editingId);
     if (m && m.dir === 'out' && m.kind === 'text') {
       const ok = await sendJSON({ t: 'edit', id: m.id, text });
-      if (ok) { m.text = text; m.edited = true; updateMsg(m); saveSoon(); }
+      if (!ok) { toast('error', 'Falha ao editar. O rascunho foi mantido.'); return; }
+      m.text = text; m.edited = true; updateMsg(m); saveSoon();
+    } else {
+      toast('warn', 'A mensagem original não está mais disponível.'); return;
     }
     cancelEdit();
     input.value = ''; autogrow(); updateCharCount(); updateSendBtn(); input.focus();
     return;
   }
-  const m = { id: uid(), kind: 'text', dir: 'out', ts: Date.now(), text, status: 'sent', reactions: {} };
+  if (textOutbox.size >= 24) { toast('warn', 'Aguarde a confirmação das mensagens pendentes.'); return; }
+  const m = { id: uid(), kind: 'text', dir: 'out', ts: Date.now(), text, status: 'sending', reactions: {} };
   if (S.replyTo) m.replyTo = S.replyTo;
   const payload = { t: 'msg', id: m.id, ts: m.ts, text };
   if (m.replyTo) payload.replyTo = m.replyTo;
-  const ok = await sendJSON(payload);
-  if (!ok) { toast('error', 'Falha ao enviar. Tente novamente.'); return; }
   pushMessage(m);
+  queueTextRetry(m, payload);
   cancelReply();
   input.value = ''; autogrow(); updateCharCount(); updateSendBtn();
   clearTimeout(S.typingStop); S.lastTyping = 0;
@@ -1656,6 +1774,8 @@ function resetSession(){
 function wipe(reason){
   if (S.ended) return;
   S.ended = true;
+  voice?.reset();
+  for (const id of textOutbox.keys()) stopTextRetry(id);
   cleanupTimers();
   S.transfersIn.forEach(tr => clearTimeout(tr.timer));
   relayStop(); p2pCloseAll();
@@ -1672,7 +1792,7 @@ function wipe(reason){
   stopRecording();
   $('#reply-bar').hidden = true; $('#pinned-banner').hidden = true; $('#search-bar').hidden = true;
   closeReactPop(); if (delModal) delModal.hidden = true;
-  S.cryptoKey = null;
+  S.cryptoKey = S.voiceKey = null;
   S.lastDay = ''; S.pillN = 0; S.unread = 0; S.rtt = 0;
   msgList.innerHTML = ''; emptyState.hidden = false; hidePill();
   closeLightbox(); closeSidebar();
@@ -2379,6 +2499,13 @@ async function resumeHost(h, password){
 }
 
 async function boot(){
+  voice = createVoice({
+    control: o => sendJSON(o), packet: sendVoice,
+    allowed: () => !!S.voiceKey && S.admitted && (S.connected || !!voice?.stats().active) && !S.ended,
+    peer: id => S.admitted && !!S.members.get(id)?.adm,
+    online: () => S.connected, notify: toast
+  });
+  if (IS_DEV) window.__nevoa.voice = voice;
   wireEvents(); buildEmoji(); initFx(); initReveal();
   $('#year').textContent = new Date().getFullYear();
   try { S.soundOn = localStorage.getItem('nevoa:pref:sound') !== '0'; } catch {}
